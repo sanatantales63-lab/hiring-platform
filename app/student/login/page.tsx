@@ -4,7 +4,7 @@ import { useState, useEffect, Suspense } from "react";
 import { supabase } from "@/lib/supabase";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { Briefcase, Loader2, Mail, Lock, Eye, EyeOff, ArrowLeft, ShieldCheck, UserCheck, Sparkles, CheckCircle2 } from "lucide-react";
+import { Briefcase, Loader2, Mail, Lock, Eye, EyeOff, ArrowLeft, ShieldCheck, UserCheck, Sparkles, CheckCircle2, Phone } from "lucide-react";
 import Link from "next/link";
 
 // Master UI Components
@@ -22,6 +22,7 @@ function CandidateLoginForm() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [referralCode, setReferralCode] = useState(initialRef);
+  const [mobile, setMobile] = useState("");
   
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
@@ -69,6 +70,12 @@ function CandidateLoginForm() {
         setLoading(false);
         return alert("Temporary or disposable emails are not allowed. Please use a valid email.");
       }
+
+      // Mobile number: exactly 10 digits, must start with 6, 7, 8 or 9
+      if (!/^[6-9]\d{9}$/.test(mobile)) {
+        setLoading(false);
+        return alert("Please enter a valid 10-digit mobile number starting with 6, 7, 8 or 9.");
+      }
     }
 
     try {
@@ -80,6 +87,8 @@ function CandidateLoginForm() {
           password,
           options: {
             emailRedirectTo: `${window.location.origin}/student/login?verified=true`,
+            // Stored separately in auth user metadata (NOT in profiles table)
+            data: { signup_phone: mobile },
           }
         });
         if (error) throw error;
@@ -119,6 +128,7 @@ function CandidateLoginForm() {
                      type: "signup",
                      candidateName: email.split('@')[0], 
                      candidateEmail: email,
+                     candidatePhone: mobile,
                      extraInfo: cleanRef ? `Referred by code: ${cleanRef}` : 'Direct organic signup'
                  })
              });
@@ -208,6 +218,26 @@ function CandidateLoginForm() {
                 </div>
               )}
             </div>
+
+            {/* MOBILE NUMBER (Sign Up mode, mandatory) */}
+            {isSignUp && (
+              <div className="animate-in fade-in">
+                <label className="text-[11px] font-bold text-[var(--foreground)] uppercase tracking-wider block mb-1.5">Mobile Number</label>
+                <div className="relative">
+                  <Phone className="absolute left-3.5 top-3.5 text-[var(--muted-foreground)]" size={17} />
+                  <input
+                    type="tel" inputMode="numeric" required
+                    placeholder="10-digit mobile number"
+                    maxLength={10}
+                    pattern="[6-9][0-9]{9}"
+                    title="10-digit number starting with 6, 7, 8 or 9"
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                    className="w-full border border-[var(--border)] rounded-xl py-3 pl-10 pr-4 text-sm text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]/60 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 outline-none transition-all bg-white"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* REFERRAL CODE (Sign Up mode) */}
             {isSignUp && (

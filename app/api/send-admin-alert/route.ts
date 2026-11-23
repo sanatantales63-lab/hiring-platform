@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { type, candidateName, candidateEmail, extraInfo } = body;
+    const { type, candidateName, candidateEmail, candidatePhone, extraInfo } = body;
 
     let subject = "";
     let htmlContent = "";
@@ -15,6 +15,8 @@ export async function POST(req: Request) {
         <h3>New Candidate Alert!</h3>
         <p><strong>Name:</strong> ${candidateName}</p>
         <p><strong>Email:</strong> ${candidateEmail}</p>
+        <p><strong>Mobile:</strong> ${candidatePhone || 'Not provided'}</p>
+        ${extraInfo ? `<p><strong>Source:</strong> ${extraInfo}</p>` : ''}
         <p>A new candidate has just registered on Resourcemania.</p>
       `;
     } 
