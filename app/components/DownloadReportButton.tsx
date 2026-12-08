@@ -6,7 +6,7 @@ import { Download, Loader2 } from "lucide-react";
 import Button from "@/app/components/ui/Button";
 import { generateCandidateId } from "@/lib/utils";
 
-export default function DownloadReportButton({ candidate, buttonStyle = "default" }: { candidate: any, buttonStyle?: "default" | "admin" }) {
+export default function DownloadReportButton({ candidate, buttonStyle = "default", forCompany = false }: { candidate: any, buttonStyle?: "default" | "admin", forCompany?: boolean }) {
     const [isDownloading, setIsDownloading] = useState(false);
 
     // 🔥 FORCE LOAD FONTS FOR CRYSTAL CLEAR TEXT 🔥
@@ -36,6 +36,7 @@ export default function DownloadReportButton({ candidate, buttonStyle = "default
 
     const handleDownload = async () => {
         setIsDownloading(true);
+        let pushedElements: HTMLElement[] = [];
 
         try {
             await document.fonts.ready;
@@ -43,60 +44,76 @@ export default function DownloadReportButton({ candidate, buttonStyle = "default
             const container = document.getElementById("pdf-dynamic-html-container");
             if (!container) throw new Error("Element not found");
 
-            // 🚀 THE FLAWLESS SPACER ALGORITHM 🚀
-            const PX_PER_MM = 1024 / 210; 
+            // 🚀 PAGE-BREAK SPACER (only small blocks are moved, never a whole big section) 🚀
+            const PX_PER_MM = 1024 / 210;
             const PAGE_HEIGHT_PX = 297 * PX_PER_MM; // ~1448px (Exact A4 Height)
             const FOOTER_SAFE_ZONE = 100; // px before bottom edge
-            const HEADER_CLEARANCE = 160; // 🔥 THE MAGIC FIX: 160px clearance to NEVER hide under the 78px header! 🔥
+            const HEADER_CLEARANCE = 100; // content on page 2+ starts below the 16mm (~62px) header strip
+            const HEADER_MIN_START = 88;  // anything starting above this on page 2+ is under/too close to the header
 
             const elements = Array.from(container.querySelectorAll('.pdf-no-break'));
+            pushedElements = elements as HTMLElement[];
+
+            const topOf = (el: HTMLElement) => el.getBoundingClientRect().top - container.getBoundingClientRect().top;
+
+            // Moves `el` so its top edge lands EXACTLY on targetTop. Margins of neighbouring blocks
+            // collapse (max, not sum), so we measure after every change and correct until it fits.
+            const placeAt = async (el: HTMLElement, targetTop: number) => {
+                for (let attempt = 0; attempt < 8; attempt++) {
+                    const delta = targetTop - topOf(el);
+                    if (Math.abs(delta) < 1) break;
+                    const cur = parseFloat(el.style.marginTop || "0") || 0;
+                    el.style.marginTop = `${Math.max(0, cur + delta)}px`;
+                    await new Promise(resolve => setTimeout(resolve, 5));
+                }
+            };
 
             for (let i = 0; i < elements.length; i++) {
                 const el = elements[i] as HTMLElement;
-                const containerRect = container.getBoundingClientRect();
+                const containerTop = container.getBoundingClientRect().top;
                 const rect = el.getBoundingClientRect();
-                
-                const top = rect.top - containerRect.top; 
-                const bottom = rect.bottom - containerRect.top;
-                
+
+                const top = rect.top - containerTop;
+                let bottom = rect.bottom - containerTop;
+
+                // Keep a section title together with the first block that follows it (no orphan titles)
+                if (el.classList.contains('section-title')) {
+                    let next = el.nextElementSibling as HTMLElement | null;
+                    if (next && next.classList.contains('analysis-block')) next = next.firstElementChild as HTMLElement | null;
+                    if (next) bottom = Math.max(bottom, next.getBoundingClientRect().bottom - containerTop);
+                }
+
                 const currentPage = Math.floor(top / PAGE_HEIGHT_PX);
                 const pageBottomBoundary = (currentPage + 1) * PAGE_HEIGHT_PX;
-                
-                // If element crosses into the footer/cut-zone
+                const offsetInPage = top - currentPage * PAGE_HEIGHT_PX;
+
+                // 1) Starts under the page 2+ header strip -> would be hidden/cut
+                if (currentPage > 0 && offsetInPage < HEADER_MIN_START) {
+                    await placeAt(el, currentPage * PAGE_HEIGHT_PX + HEADER_CLEARANCE);
+                    continue;
+                }
+
+                // 2) Crosses into the footer/cut-zone -> move to the next page, below its header
                 if (bottom > (pageBottomBoundary - FOOTER_SAFE_ZONE)) {
-                    // Push it to the NEXT page, with 160px clearance to drop it SAFELY below the dark header!
-                    const targetTop = pageBottomBoundary + HEADER_CLEARANCE; 
-                    const pushAmount = targetTop - top;
-                    
-                    const currentMarginTop = parseFloat(window.getComputedStyle(el).marginTop || "0");
-                    el.style.marginTop = `${currentMarginTop + pushAmount}px`; 
-                    
-                    // Small delay to let browser calculate next elements correctly
-                    await new Promise(resolve => setTimeout(resolve, 10));
+                    await placeAt(el, pageBottomBoundary + HEADER_CLEARANCE);
                 }
             }
 
-            // Important: Let the DOM settle completely after all margins are applied
+            // Let the DOM settle completely after all margins are applied
             await new Promise(resolve => setTimeout(resolve, 500));
 
+            const SCALE = 2;
             const canvas = await html2canvas(container, {
-                scale: 3, 
+                scale: SCALE,
                 useCORS: true,
                 backgroundColor: "#f7f5f0",
                 windowWidth: 1024,
                 logging: false
             });
 
-            const imgData = canvas.toDataURL("image/png");
-
             const pdf = new jsPDF("p", "mm", "a4");
             const pdfWidth = pdf.internal.pageSize.getWidth();
             const pdfHeight = pdf.internal.pageSize.getHeight();
-            const imgHeight = (canvas.height * pdfWidth) / canvas.width;
-            
-            let heightLeft = imgHeight;
-            let position = 0;
-            let pageNum = 1;
 
             const drawOverlays = (page: number) => {
                 // Common Footer
@@ -121,30 +138,37 @@ export default function DownloadReportButton({ candidate, buttonStyle = "default
                 }
             };
 
-            pdf.addImage(imgData, "PNG", 0, position, pdfWidth, imgHeight);
-            heightLeft -= pdfHeight;
-            drawOverlays(pageNum);
+            // 🔥 Slice the big canvas into one image PER PAGE (a single giant image causes
+            // tile/grid lines in PDF viewers like Edge/Chrome).
+            const sliceHeightPx = Math.round((canvas.width * pdfHeight) / pdfWidth);
+            const totalPages = Math.max(1, Math.ceil((canvas.height - 4) / sliceHeightPx));
 
-            while (heightLeft > 0) {
-                position -= pdfHeight;
-                pdf.addPage();
-                pdf.addImage(imgData, "PNG", 0, position, pdfWidth, imgHeight);
-                heightLeft -= pdfHeight;
-                pageNum++;
-                drawOverlays(pageNum);
+            for (let p = 0; p < totalPages; p++) {
+                const pageCanvas = document.createElement("canvas");
+                pageCanvas.width = canvas.width;
+                pageCanvas.height = sliceHeightPx;
+                const ctx = pageCanvas.getContext("2d");
+                if (!ctx) throw new Error("Canvas context unavailable");
+                ctx.fillStyle = "#f7f5f0";
+                ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+
+                const srcY = p * sliceHeightPx;
+                const srcH = Math.min(sliceHeightPx, canvas.height - srcY);
+                if (srcH > 0) ctx.drawImage(canvas, 0, srcY, canvas.width, srcH, 0, 0, canvas.width, srcH);
+
+                if (p > 0) pdf.addPage();
+                pdf.addImage(pageCanvas.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, pdfWidth, pdfHeight);
+                drawOverlays(p + 1);
             }
 
             pdf.save(`${candidate?.fullName?.replace(/\s+/g, '_') || "Candidate"}_Resourcemania_Executive_Report.pdf`);
-            
-            // Clean up dynamic margins
-            for (let i = 0; i < elements.length; i++) {
-                (elements[i] as HTMLElement).style.marginTop = "";
-            }
 
         } catch (error) {
             console.error("Error generating PDF", error);
             alert("Failed to generate PDF. Please try again.");
         } finally {
+            // Clean up dynamic margins
+            pushedElements.forEach(el => { el.style.marginTop = ""; });
             setIsDownloading(false);
         }
     };
@@ -156,6 +180,16 @@ export default function DownloadReportButton({ candidate, buttonStyle = "default
     
     const warningsData = meta.warnings || { tab: 0, mic: 0, cam: 0, face: 0 };
     const totalWarnings = meta.warningsCount || (warningsData.tab + warningsData.mic + warningsData.cam + warningsData.face) || 0;
+
+    // 🔥 SALARY: company-facing report shows expected salary with the +25% platform increase (same as profile view)
+    let displaySalary: string = candidate?.expectedSalary || "N/A";
+    if (forCompany && candidate?.expectedSalary) {
+        const numMatch = String(candidate.expectedSalary).replace(/[^0-9]/g, '');
+        if (numMatch) {
+            const bumped = Math.round(parseInt(numMatch, 10) * 1.25);
+            displaySalary = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(bumped);
+        }
+    }
 
     const profileImage = candidate?.photoURL || candidate?.avatar || null;
     const educations = Array.isArray(candidate?.educations) ? candidate.educations : [];
@@ -380,7 +414,7 @@ export default function DownloadReportButton({ candidate, buttonStyle = "default
                         </div>
                         <div className="score-block" style={{ width: "250px", flex: "none", padding: "2px 0", textAlign: "center" }}>
                             <div className="score-label" style={{ margin: "0", padding: "0", lineHeight: "1" }}>Expected Salary</div>
-                            <div className="score-value" style={{ fontSize: "20px", color: "#fff", margin: "0", padding: "0", lineHeight: "1" }}>{candidate?.expectedSalary || "N/A"}</div>
+                            <div className="score-value" style={{ fontSize: "20px", color: "#fff", margin: "0", padding: "0", lineHeight: "1" }}>{displaySalary}</div>
                             <div className="score-sub" style={{ margin: "0", padding: "0", lineHeight: "1" }}>Per Month</div>
                         </div>
                         <div className="score-block" style={{ width: "250px", flex: "none", padding: "2px 0", textAlign: "center", borderRight: "none" }}>
@@ -395,8 +429,8 @@ export default function DownloadReportButton({ candidate, buttonStyle = "default
                         {/* MAIN COLUMN */}
                         <div className="main-col">
                             
-                            <div className="section pdf-no-break">
-                                <div className="section-title pdf-no-break" style={{ justifyContent: "space-between", width: "100%" }}>
+                            <div className="section">
+                                <div className="section-title pdf-no-break" style={{ justifyContent: "space-between", width: "100%", flexWrap: "wrap", rowGap: "4px" }}>
                                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                                         <span className="num">01</span>
                                         <span style={{ whiteSpace: "nowrap" }}>Domain Skill Analytics</span>
@@ -490,8 +524,8 @@ export default function DownloadReportButton({ candidate, buttonStyle = "default
                                 </div>
                             )}
 
-                            <div className="section pdf-no-break">
-                                <div className="section-title"><span className="num">{achievements.length > 0 ? "05" : "04"}</span> AI Executive Analysis</div>
+                            <div className="section">
+                                <div className="section-title pdf-no-break"><span className="num">{achievements.length > 0 ? "05" : "04"}</span> AI Executive Analysis</div>
                                 <div className="analysis-block">
                                     {aiParagraphs.map((para: string, i: number) => {
                                         const icon = i === 0 ? "💻" : (i === 1 ? "🧠" : "🛡️");
@@ -517,7 +551,7 @@ export default function DownloadReportButton({ candidate, buttonStyle = "default
                                 <div className="info-card-title">Work Preferences</div>
                                 <div className="info-row">
                                     <span className="info-key">Expected Salary</span>
-                                    <span className="info-val">{candidate?.expectedSalary || "N/A"}</span>
+                                    <span className="info-val">{displaySalary}</span>
                                 </div>
                                 <div className="info-row">
                                     <span className="info-key">Notice Period</span>

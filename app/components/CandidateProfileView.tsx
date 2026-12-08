@@ -32,16 +32,38 @@ export default function CandidateProfileView({ candidate, role }: { candidate: a
 
   let smartTitle = candidate.educations?.[0]?.qualification || candidate.qualification || "Candidate";
   const topEdu = candidate.educations?.[0];
-  if (topEdu && topEdu.qualification) {
-     const q = topEdu.qualification.toLowerCase();
-     if (/\bca\b/.test(q) || q.includes('ca-') || q.includes('chartered accountant')) smartTitle = 'Chartered Accountant (CA)';
-     else if (/\bcma\b/.test(q) || q.includes('cma-') || q.includes('cost & management')) smartTitle = 'Cost & Management Accountant (CMA)';
-     else if (/\bcs\b/.test(q) || q.includes('cs-') || q.includes('company secretary')) smartTitle = 'Company Secretary (CS)';
-     else if (q.includes('acca')) smartTitle = 'ACCA Professional';
-     else if (q.includes('mba')) smartTitle = 'MBA Professional';
-     else if (q.includes('b.com') || q.includes('bcom') || q.includes('bachelor of commerce')) smartTitle = 'Commerce Graduate (B.Com)';
-     else smartTitle = topEdu.qualification;
-  }
+   if (topEdu && topEdu.qualification) {
+      const q = topEdu.qualification.toLowerCase();
+      // Stage/level detection so Inter / Foundation / Final students never show as fully qualified
+      const isInter = /\b(inter|intermediate|ipcc|ipce)\b/.test(q);
+      const isFoundation = /\b(foundation|cpt)\b/.test(q);
+      const isFinalist = /\b(final|finalist)\b/.test(q);
+      const isExecutive = /\bexecutive\b/.test(q);
+      const isProfessionalStage = /\bprofessional\b/.test(q);
+      if (/\bca\b/.test(q) || q.includes('ca-') || q.includes('chartered accountant')) {
+         if (isInter) smartTitle = 'CA Intermediate';
+         else if (isFoundation) smartTitle = 'CA Foundation';
+                  else smartTitle = 'Chartered Accountant (CA)';
+      }
+      else if (/\bcma\b/.test(q) || q.includes('cma-') || q.includes('cost & management') || q.includes('cost and management')) {
+         if (isInter) smartTitle = 'CMA Intermediate';
+         else if (isFoundation) smartTitle = 'CMA Foundation';
+                  else smartTitle = 'Cost & Management Accountant (CMA)';
+      }
+      else if (/\bcs\b/.test(q) || q.includes('cs-') || q.includes('company secretary')) {
+         if (isFoundation) smartTitle = 'CS Foundation';
+         else if (isExecutive) smartTitle = 'CS Executive';
+         else smartTitle = 'Company Secretary (CS)';
+      }
+      else if (q.includes('acca')) {
+         if (/(qualified|affiliate|member|fcca)/.test(q)) smartTitle = 'ACCA Professional';
+         else if (/(part|level|foundation|applied|skills|strategic|student|pursuing)/.test(q)) smartTitle = 'ACCA Student';
+         else smartTitle = 'ACCA Professional';
+      }
+      else if (q.includes('mba')) smartTitle = 'MBA Professional';
+      else if (q.includes('b.com') || q.includes('bcom') || q.includes('bachelor of commerce')) smartTitle = 'Commerce Graduate (B.Com)';
+      else smartTitle = topEdu.qualification;
+   }
 
   // 🔥 DYNAMIC PROFESSIONAL ID — centralized in lib/utils.ts
   const displayId = generateCandidateId(candidate);
@@ -125,7 +147,7 @@ export default function CandidateProfileView({ candidate, role }: { candidate: a
                    {isDisqualified ? (
                        <div className="text-2xl font-extrabold text-white flex items-center gap-2 justify-end mb-1"><ShieldAlert size={24}/> Banned</div>
                    ) : (
-                       <div className="font-display text-4xl font-extrabold text-white mb-1">{metaObj.totalScore !== undefined ? `${metaObj.totalScore}` : "N/A"}</div>
+                       metaObj.totalScore !== undefined ? (<div className="font-display text-4xl font-extrabold text-white mb-1">{`${metaObj.totalScore}`}</div>) : (<div className="font-display text-xl font-extrabold text-white mb-1">Test Not Attempted</div>)
                    )}
                    <p className="text-white/80 text-xs font-bold uppercase tracking-wide">AI Verified Score</p>
                 </div>
@@ -165,7 +187,7 @@ export default function CandidateProfileView({ candidate, role }: { candidate: a
                 )}
 
                 {(candidate.examAccess === 'completed' || metaObj.totalScore !== undefined) ? (
-                    <DownloadReportButton candidate={candidate} buttonStyle="admin" />
+                    <DownloadReportButton candidate={candidate} buttonStyle="admin" forCompany={isCompany} />
                 ) : (
                     <button disabled className="flex items-center gap-2 bg-white/10 text-white/60 px-5 py-2.5 rounded-lg text-sm font-semibold cursor-not-allowed border border-white/20">
                         Test Not Completed
